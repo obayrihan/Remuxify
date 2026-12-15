@@ -1,6 +1,6 @@
 # Remuxify — standalone release checklist
 
-Updated: 11 November 2026.
+Updated 15 December 2026.
 
 ## Release decision and current state
 
@@ -8,7 +8,7 @@ Updated: 11 November 2026.
 
 The live deployment was paired in plugin mode on 10 November. It has not been reverted by this planning update. Preserve its settings, database, recovery journals, credentials, conversion engine, and independent HandBrake work. Public access was restored and the protected private hostname remains available. Machine-specific configuration and backups stay outside Git.
 
-The standalone baseline is on `main`; the release candidate is being prepared on `release/standalone`. Parked plugin work remains on `feature/jellyfin-plugin` and is not merged into the release. The [previous checklist](https://github.com/obayrihan/Remuxify/blob/4a9aab3/docs/PLUGIN_CHECKLIST_ARCHIVE.md) remains available in that history.
+The standalone candidate was prepared and tested on `release/standalone` in [PR #2](https://github.com/obayrihan/Remuxify/pull/2). Merging it leaves the live worker in plugin mode until step 3. The parked plugin code and [previous checklist](https://github.com/obayrihan/Remuxify/blob/4a9aab3/docs/PLUGIN_CHECKLIST_ARCHIVE.md) remain on `feature/jellyfin-plugin`.
 
 ## Immediate next steps — execution order
 
