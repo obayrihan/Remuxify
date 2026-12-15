@@ -1,4 +1,4 @@
-"""Administrator-only local Media Forge API and dashboard."""
+"""Administrator-only local Remuxify API and dashboard."""
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
@@ -47,7 +47,7 @@ async def lifespan(_):
         thread = threading.Thread(target=target, name=name, daemon=True)
         threads.append(thread)
         thread.start()
-    store.event('Media Forge started; automatic encoding is ' + ('enabled' if config.get()['auto_queue'] else 'off'))
+    store.event('Remuxify started; automatic encoding is ' + ('enabled' if config.get()['auto_queue'] else 'off'))
     yield
     stop.set()
     inventory.wake.set()
@@ -55,16 +55,34 @@ async def lifespan(_):
         thread.join(timeout=20)
 
 
-app = FastAPI(title='Media Forge', docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
-public_host = urlparse(config.get()['public_url']).hostname
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=['localhost', '127.0.0.1', '[::1]', public_host, 'testserver'])
+app = FastAPI(title='Remuxify', docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+
+def configured_public_origins():
+    settings = config.get()
+    aliases = settings.get('public_aliases', [])
+    if not isinstance(aliases, list):
+        raise ValueError('public_aliases must be a list of HTTP(S) origins')
+    origins = set()
+    for value in [settings['public_url'], *aliases]:
+        public = urlparse(value)
+        if public.scheme not in ('http', 'https') or not public.hostname or public.username or public.password or '*' in public.netloc:
+            raise ValueError('Public addresses must be explicit HTTP(S) URLs without credentials or wildcards')
+        origins.add(f'{public.scheme}://{public.netloc}')
+    return origins
+
+
+public_hosts = [urlparse(origin).hostname for origin in configured_public_origins()]
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=['localhost', '127.0.0.1', '[::1]', *public_hosts, 'testserver'])
 
 
 def allowed_origin(origin, bridge=False):
-    public = urlparse(config.get()['public_url'])
-    allowed = {f'{public.scheme}://{public.netloc}', 'http://127.0.0.1:5056', 'http://localhost:5056'}
+    allowed = configured_public_origins() | {'http://127.0.0.1:5056', 'http://localhost:5056'}
     if bridge:
         allowed |= {'http://localhost:8096', 'http://127.0.0.1:8096'}
+        backend = urlparse(config.get()['jellyfin_url'])
+        if backend.scheme in ('http', 'https') and backend.netloc and not backend.username and not backend.password:
+            allowed.add(f'{backend.scheme}://{backend.netloc}')
     return origin in allowed
 
 
@@ -77,7 +95,7 @@ async def security(request: Request, call_next):
             return JSONResponse({'detail': 'Origin not allowed'}, status_code=403)
         if is_bridge:
             if not origin or not allowed_origin(origin, True):
-                return JSONResponse({'detail': 'Open Media Forge from Jellyfin'}, status_code=403)
+                return JSONResponse({'detail': 'Open Remuxify from Jellyfin'}, status_code=403)
         elif request.headers.get('x-forge-request') != '1':
             return JSONResponse({'detail': 'Missing request protection header'}, status_code=403)
         if int(request.headers.get('content-length', '0')) > 150_000:
@@ -148,6 +166,7 @@ def rate_limit(request):
 
 @app.get('/healthz')
 def health():
+    # Retain the service identifier expected by existing restart/health helpers.
     return {'ok': True, 'service': 'Media Forge'}
 
 
@@ -217,8 +236,13 @@ def me(session=Depends(admin)):
 
 
 @app.get('/forge/api/state')
-def state(_=Depends(admin)):
+def state(request: Request, _=Depends(admin)):
     c = config.get()
+    jellyfin_web_url = '/web/'
+    if request.url.hostname in ('localhost', '127.0.0.1', '::1'):
+        backend = urlparse(c['jellyfin_url'])
+        if backend.scheme in ('http', 'https') and backend.netloc and not backend.username and not backend.password:
+            jellyfin_web_url = f'{backend.scheme}://{backend.netloc}{backend.path.rstrip("/")}/web/'
     counts = {'indexed': 0, 'flagged': 0, 'unreadable': 0, 'completed': 0, 'queued': 0, 'failed': 0, 'bytes_saved': 0}
     for row in store.rows('SELECT info,error FROM media WHERE present=1'):
         counts['indexed'] += 1
@@ -235,7 +259,7 @@ def state(_=Depends(admin)):
     return {'counts': counts, 'inventory': inventory.status, 'resources': resources.value,
             'encoder': worker.encoder, 'roots': roots, 'queue_paused': c['queue_paused'], 'auto_queue': c['auto_queue'],
             'output': worker.options(), 'rules': c['rules'], 'current': worker.current,
-            'public_url': c['public_url'], 'now': time.time()}
+            'public_url': c['public_url'], 'jellyfin_web_url': jellyfin_web_url, 'now': time.time()}
 
 
 @app.get('/forge/api/media')
@@ -341,7 +365,7 @@ def job_log(job_id: str, _=Depends(admin)):
 
 @app.get('/forge/api/settings')
 def settings(_=Depends(admin)):
-    return {k: v for k, v in config.get().items() if k not in ('ffmpeg', 'ffprobe', 'jellyfin_data', 'host', 'port')}
+    return {k: v for k, v in config.get().items() if k not in ('ffmpeg', 'ffprobe', 'jellyfin_data', 'host', 'port', 'bridge_token_file')}
 
 
 @app.put('/forge/api/settings')
